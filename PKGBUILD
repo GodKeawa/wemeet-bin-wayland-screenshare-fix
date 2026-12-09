@@ -5,10 +5,12 @@ _pkgname=wemeet
 pkgname=$_pkgname-bin
 provides=('wemeet' 'tencent-meeting')
 pkgver=3.26.10.401
+_cursor_fix_ver=1.0.0
+_cursor_fix_name=wemeet-wayland-cursor-fix
 _pkgver_arm=3.26.10.401
 _x86_md5=72e0e0023e1d1e6d4123fba28821aea1
 _arm_md5=c06d6bc4a3370dbfb2f43bbc6ff8969e
-pkgrel=5
+pkgrel=6
 pkgdesc="Tencent Video Conferencing, tencent meeting 腾讯会议"
 arch=('x86_64' 'aarch64')
 license=('unknown')
@@ -28,7 +30,13 @@ _debug_mode=1
 source_x86_64=("${_pkgname}-${pkgver}-x86_64.deb::https://updatecdn.meeting.qq.com/cos/${_x86_md5}/TencentMeeting_0300000000_${pkgver}_x86_64_default.publish.deb"
 )
 source_aarch64=("${_pkgname}-${_pkgver_arm}-aarch64.deb::https://updatecdn.meeting.qq.com/cos/${_arm_md5}/TencentMeeting_0300000000_${_pkgver_arm}_arm64_default.publish.deb")
-source=("${_pkgname}".sh 'wrap.c' 'libhook.c' 'patch.py')
+source=(
+    "${_pkgname}".sh
+    'wrap.c'
+    'libhook.c'
+    'patch.py'
+    "${_cursor_fix_name}-${_cursor_fix_ver}.tar.gz::https://github.com/ziheng5/${_cursor_fix_name}/archive/refs/tags/v${_cursor_fix_ver}.tar.gz"
+)
 depends=(
     # most deps are not used, but kept for a
     bash
@@ -38,7 +46,7 @@ depends=(
     gcc-libs qt5-declarative libglvnd libxfixes alsa-lib openssl
     libxrandr libxext libx11 hicolor-icon-theme glibc zlib libxcomposite
     qt5-base systemd-libs libxdamage qt5-svg
-    libyuv
+    libyuv dbus
 )
 optdepends=(
     'qt5-wayland: Wayland support'
@@ -48,7 +56,8 @@ makedepends=('patchelf')
 sha512sums=('e8290375930e02dde232f48c03f76a3473cd70e5beead059709d8b5201a3141ef8e6399a1867859a1ae4e8cbaab4e350a3922c994ac1ddc2094f54095b80178a'
             'f98e9ae5842c05a19ad4f883c8f9d88ef3b64e04b034e7fd8b23ddca81510f0bd38688ad7c63ddf8badaa727a7b599ceede87419e9694c06d7a4b06138b94c15'
             '8858f6fba8679c3d6f8503fe60af6b9de48f91338fe2335ca867ac15c445a4794b7a5a6f9ebe76bef31cd7f1483a8fe56ca07ef0215c44349652e5846cdfa31e'
-            'b59f2b4890ad2b573902cdf90a55cdee27ecb786e29b355ba984af0e82b715f8445bd8df19b0ca7b1a85be7367c357c8799f74d16fe5c6ce6e60965b200e1ef6')
+            'b59f2b4890ad2b573902cdf90a55cdee27ecb786e29b355ba984af0e82b715f8445bd8df19b0ca7b1a85be7367c357c8799f74d16fe5c6ce6e60965b200e1ef6'
+            'd695d8c2c2c8680ad0d31a45ceed788abef56c98ea098aa461029f2a437d999628c009779ebd661053bda075c719b25c7014cbdddc40b0175f25caa9aa2a3d9c')
 sha512sums_x86_64=('acaa1eba8eccd3a5bd4cb57dc0fadce5c33950857677783944ac2bfbefbed927ca3b4b7d9d0c9e864dcdc3b9f9f8a359c456e9b63b38ac0fa9436fc336aa9ea7')
 sha512sums_aarch64=('6fb54c4972b6ebaf8e1ce576b4ea075ec1b1cd5d02702feef5382712a8bafc2ff85cbd6ab43c90e6e6c55627da77ecc1c8c58f4154e0a160247387f5b2972abc')
 
@@ -92,10 +101,22 @@ prepare() {
 
 build() {
     cd "$srcdir"
+
+    local -a openssl_args libpulse_args dbus_args pipewire_args
+
     read -ra openssl_args < <(pkgconf --libs openssl)
     read -ra libpulse_args < <(pkgconf --cflags --libs libpulse)
-    # Comment out `-D WRAP_FORCE_SINK_HARDWARE` to disable the patch that forces wemeet detects sink as hardware sink
-    "${CC:-cc}" $CFLAGS -Wall -Wextra -fPIC -shared "${openssl_args[@]}" "${libpulse_args[@]}" -o libwemeetwrap.so wrap.c -D WRAP_FORCE_SINK_HARDWARE
+    read -ra dbus_args < <(pkgconf --cflags --libs dbus-1)
+
+    "${CC:-cc}" $CFLAGS -Wall -Wextra -fPIC -shared \
+        -D WRAP_FORCE_SINK_HARDWARE \
+        -o libwemeetwrap.so \
+        wrap.c \
+        "${_cursor_fix_name}-${_cursor_fix_ver}/cursor_hook.c" \
+        "${openssl_args[@]}" \
+        "${libpulse_args[@]}" \
+        "${dbus_args[@]}" \
+        -ldl $LDFLAGS
 
     # Compile libhook.so
     local cflags="-O3 -shared -fPIC -ldl"
@@ -107,6 +128,12 @@ build() {
     fi
     read -ra pipewire_args < <(pkgconf --cflags libpipewire-0.3)
     "${CC:-cc}" $cflags -o libhook.so libhook.c "${pipewire_args[@]}"
+}
+
+check() {
+    cd "$srcdir/${_cursor_fix_name}-${_cursor_fix_ver}"
+
+    make test
 }
 
 package() {
@@ -137,4 +164,8 @@ package() {
     ln -s raw/xcast.conf "$pkgdir/opt/$_pkgname/bin/xcast.conf"
     install -Dm755 "$srcdir/libwemeetwrap.so" -t "$pkgdir/usr/lib/$_pkgname"
     install -Dm755 "$srcdir/libhook.so" -t "$pkgdir/usr/lib/$_pkgname"
+
+    install -Dm644 \
+    "$srcdir/${_cursor_fix_name}-${_cursor_fix_ver}/LICENSE" \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE.cursor-fix"
 }
